@@ -1,0 +1,16 @@
+{
+  "name": "pi-st-toolkit",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "酒馆聊天提取、切片与 Pi 当前模型总结",
+  "pi": { "extensions": ["./src/index.ts"] },
+  "scripts": {
+    "test": "bun test",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.4",
+    "typescript": "^7.0.2"
+  }
+}
