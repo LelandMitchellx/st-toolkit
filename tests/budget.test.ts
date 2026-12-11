@@ -35,7 +35,7 @@ test('分层汇总包含预设预算，超长单份及不收敛时停止', async
     return echo ? request.userPrompt : request.phase === 'final' ? finalResponse : '归并事实' + requests.length;
   }};
   const summaries = Array.from({ length: 8 }, (_, i) => `[消息 ${i + 1}]` + '事'.repeat(140));
-  assert.match(await rollupSummaries(summaries, config), /全剧剧情编年史/);
+  assert.match(await rollupSummaries(summaries, config), /剧情梗概[\s\S]*当前局面/);
   assert.ok(requests.length > 1);
   for (const request of requests) assert.ok(request.systemPrompt.length + request.userPrompt.length + config.promptChars <= 500);
   const before = requests.length;

@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { test } from 'bun:test';
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
 import type { AssistantMessage, Context } from '@earendil-works/pi-ai';
-import { createPiCaller } from '../src/model.ts';
+import { createPiCaller, resolveSummaryBudget } from '../src/model.ts';
+import { runPipeline } from '../src/pipeline.ts';
 import { parsePreset, TASK_REMINDER } from '../src/preset.ts';
+import { chunkResponse, finalResponse } from './test-helpers.ts';
 
 type PiContext = Pick<ExtensionContext, 'model' | 'modelRegistry' | 'thinkingLevel'>;
 function mockContext() {
@@ -106,4 +111,62 @@ test('明确指定思考强度时覆盖会话设置并反映在推理选项与�
   assert.equal(calls.length, 2);
   assert.equal(calls[0].options.reasoning, 'low');
   assert.equal(calls[1].options.reasoning, undefined);
+});
+
+test('总结预算按模型 contextWindow 动态适配并封顶，且与管道联动', async () => {
+  assert.deepEqual(resolveSummaryBudget(undefined), { chunkSize: 100, maxInputChars: 60000 });
+  assert.deepEqual(resolveSummaryBudget(32000), { chunkSize: 100, maxInputChars: 60000 });
+  assert.deepEqual(resolveSummaryBudget(100000), { chunkSize: 100, maxInputChars: 60000 });
+  assert.deepEqual(resolveSummaryBudget(128000), { chunkSize: 128, maxInputChars: 76800 });
+  assert.deepEqual(resolveSummaryBudget(200000), { chunkSize: 200, maxInputChars: 120000 });
+  assert.deepEqual(resolveSummaryBudget(1000000), { chunkSize: 500, maxInputChars: 300000 });
+  assert.deepEqual(resolveSummaryBudget(2000000), { chunkSize: 500, maxInputChars: 300000 });
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'st-auto-budget-'));
+  try {
+    const input = path.join(dir, 'chat.jsonl');
+    const rows = Array.from({ length: 120 }, (_, i) => JSON.stringify({
+      name: i % 2 === 0 ? '玩家' : '角色',
+      is_user: i % 2 === 0,
+      mes: '第' + (i + 1) + '条消息：' + '字'.repeat(400)
+    }));
+    fs.writeFileSync(input, rows.join('\n'));
+
+    const model1M = { id: 'gemini-1m', name: '1M', provider: 'pi-test', api: 'openai-completions', baseUrl: 'https://test.invalid/v1', reasoning: true, input: ['text'], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 1000000, maxTokens: 65536 };
+    let callIndex = 0;
+    const ctx = {
+      model: model1M, thinkingLevel: 'low',
+      modelRegistry: {
+        find() { return undefined; },
+        streamSimple() {
+          callIndex++;
+          const text = callIndex === 1 ? chunkResponse(1) : finalResponse;
+          return { result: async () => ({ stopReason: 'stop', content: [{ type: 'text', text }] }) };
+        }
+      }
+    } as unknown as PiContext;
+
+    const caller = createPiCaller(ctx, parsePreset('规则', false));
+    assert.equal(caller.contextWindow, 1000000);
+    const budget = resolveSummaryBudget(caller.contextWindow);
+    assert.deepEqual(budget, { chunkSize: 500, maxInputChars: 300000 });
+
+    const autoResult = await runPipeline({
+      input, outputDir: path.join(dir, 'auto'),
+      chunkSize: budget.chunkSize, maxInputChars: budget.maxInputChars,
+      modelIdentity: caller.identity, callModel: caller.callModel
+    });
+    assert.equal(autoResult.totalChunks, 1);
+    assert.equal(callIndex, 1);
+    assert.match(fs.readFileSync(autoResult.reportPath, 'utf8'), /### 【剧情梗概】[\s\S]*### 【当前局面】/);
+
+    const dryOverride = await runPipeline({
+      input, outputDir: path.join(dir, 'override'),
+      chunkSize: 40, maxInputChars: 60000, dryRun: true,
+      modelIdentity: 'dry-run', callModel: async () => ''
+    });
+    assert.equal(dryOverride.totalChunks, 3);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

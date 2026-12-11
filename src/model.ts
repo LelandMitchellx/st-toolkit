@@ -3,7 +3,22 @@ import type { Message } from '@earendil-works/pi-ai';
 import type { ModelCaller, ModelRequest } from './pipeline.ts';
 import { TASK_REMINDER, type Preset, type PromptMessage } from './preset.ts';
 
-export function createPiCaller(ctx: Pick<ExtensionContext, 'model' | 'modelRegistry' | 'thinkingLevel'>, preset: Preset, signal?: AbortSignal, modelId?: string, thinkingLevel?: string): { identity: string; model: string; callModel: ModelCaller } {
+export const BASE_CHUNK_SIZE = 100;
+export const BASE_MAX_INPUT_CHARS = 60000;
+export const MAX_AUTO_INPUT_CHARS = 300000;
+export const MAX_AUTO_CHUNK_SIZE = 500;
+
+/** 根据模型上下文窗口大小动态计算默认分卷条数与字符预算，兼顾长上下文利用率与提炼精度。 */
+export function resolveSummaryBudget(contextWindow?: number): { chunkSize: number; maxInputChars: number } {
+  if (typeof contextWindow !== 'number' || !Number.isFinite(contextWindow) || contextWindow <= 100000) {
+    return { chunkSize: BASE_CHUNK_SIZE, maxInputChars: BASE_MAX_INPUT_CHARS };
+  }
+  const maxInputChars = Math.min(MAX_AUTO_INPUT_CHARS, Math.max(BASE_MAX_INPUT_CHARS, Math.floor(contextWindow * 0.6)));
+  const chunkSize = Math.min(MAX_AUTO_CHUNK_SIZE, Math.max(BASE_CHUNK_SIZE, Math.round(maxInputChars / 600)));
+  return { chunkSize, maxInputChars };
+}
+
+export function createPiCaller(ctx: Pick<ExtensionContext, 'model' | 'modelRegistry' | 'thinkingLevel'>, preset: Preset, signal?: AbortSignal, modelId?: string, thinkingLevel?: string): { identity: string; model: string; contextWindow?: number; callModel: ModelCaller } {
   const slash = modelId?.indexOf('/') ?? -1;
   const selected = modelId === undefined ? ctx.model : ctx.modelRegistry.find(modelId.slice(0, slash), modelId.slice(slash + 1));
   if (!selected) throw new Error(modelId === undefined ? 'Pi 当前没有选定模型，请先使用 /model 选择' : 'Pi 中未找到模型：' + modelId + '；请使用已注册的 provider/model-id');
@@ -20,7 +35,7 @@ export function createPiCaller(ctx: Pick<ExtensionContext, 'model' | 'modelRegis
       stopReason: 'stop', timestamp: Date.now()
     };
   }
-  return { identity, model: model.provider + '/' + model.id, async callModel(request: ModelRequest) {
+  return { identity, model: model.provider + '/' + model.id, contextWindow: model.contextWindow, async callModel(request: ModelRequest) {
     signal?.throwIfAborted();
     const messages: Message[] = [
       ...preset.before.map(message),

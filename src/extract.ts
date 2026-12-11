@@ -428,7 +428,7 @@ function printUsage() {
   bun extract.ts <输入文件> [选项]
 
 选项:
-  -o, --output <路径>       输出路径（默认: 同级目录下的 CLEAN_<文件名>.md）
+  -o, --output <路径>       输出路径（默认: 同级目录下的 <文件名>.clean.md）
   -f, --format <md|txt>     输出格式，可选 markdown (默认) 或 text
   -c, --chunk-size <条数>   按目标消息数切片；Q/A 保持完整，实际条数可超出
       --max-chars <字符数>  切片正文字符预算（默认: 60000），超长单轮报错
@@ -445,7 +445,7 @@ function printUsage() {
   bun extract.ts ./my_chat.jsonl -c 50
 
   # 阅读版 Markdown 也可直接切片，保留完整问答
-  bun extract.ts ./CLEAN_my_chat.md -c 50
+  bun extract.ts ./my_chat.clean.md -c 50
 `);
 }
 
@@ -481,12 +481,11 @@ if (import.meta.main) {
   } else {
     // 单文件脱水提取模式
     const ext = args.format === 'text' ? '.txt' : '.md';
-    const targetDir = path.join(outDir, fileStem);
-    const outputPath = args.outputFile
-      ? (/\.(md|txt)$/i.test(args.outputFile)
-          ? path.resolve(process.cwd(), args.outputFile)
-          : path.join(path.resolve(process.cwd(), args.outputFile), fileStem, 'clean' + ext))
-      : path.join(targetDir, 'clean' + ext);
+    const resolvedOutput = args.outputFile ? path.resolve(process.cwd(), args.outputFile) : undefined;
+    const isFileTarget = Boolean(resolvedOutput && /\.(md|txt)$/i.test(resolvedOutput) && (!fs.existsSync(resolvedOutput) || !fs.statSync(resolvedOutput).isDirectory()));
+    const outputPath = resolvedOutput
+      ? (isFileTarget ? resolvedOutput : path.join(resolvedOutput, `${fileStem}.clean${ext}`))
+      : path.join(outDir, `${fileStem}.clean${ext}`);
     fs.mkdirSync(path.dirname(outputPath), { recursive: true });
 
     console.log('🐳 正在流式脱水提取: ' + inputFullPath);

@@ -36,7 +36,9 @@ test('Pi 官方按包入口加载与子命令补全；真实工具完成提取�
     const ctx = { cwd: f.dir, hasUI: false, ui: { setStatus() {} }, get modelRegistry() { throw new Error('本地操作不得读取模型认证'); } };
     const extracted = await tool.execute('extract', { action: 'extract', input: f.input }, controller.signal, undefined, ctx);
     assert.equal(extracted.details.totalMessages, 4);
+    assert.equal(extracted.details.reportPath, path.join(f.dir, 'chat.clean.md'));
     assert.ok(fs.existsSync(extracted.details.reportPath));
+    assert.equal(fs.existsSync(path.join(f.dir, 'chat')), false, 'extract 默认不建立子目录');
     assert.doesNotMatch(extracted.content[0].text, /第一问|第一答/);
     assert.equal(extracted.details.totalRounds, 2);
     const textExport = await tool.execute('extract-text', { action: 'extract', input: f.input, format: 'text', output: path.join(f.dir, 'reading.txt') }, controller.signal, undefined, ctx);
@@ -91,9 +93,14 @@ test('工具按选择及独立文本发送分卷与汇总提示词，并按实�
     };
     fs.writeFileSync(presetFile, JSON.stringify(preset));
     const calls: { messages: { role: string; content: unknown }[] }[] = [];
+    let failAtCall: number | undefined;
     const replies = [
-      chunkResponse(1), chunkResponse(2), finalResponse, finalResponse, chunkResponse(1), chunkResponse(2), finalResponse,
-      chunkResponse(1), chunkResponse(2), finalResponse, chunkResponse(1), chunkResponse(2), finalResponse
+      chunkResponse(1), chunkResponse(2), finalResponse,
+      chunkResponse(1), chunkResponse(2), finalResponse,
+      chunkResponse(1), chunkResponse(2), finalResponse,
+      chunkResponse(1), chunkResponse(2), finalResponse,
+      chunkResponse(1), chunkResponse(2), finalResponse,
+      chunkResponse(1), chunkResponse(2), finalResponse,
     ];
     const summaryModel = { id: 'org/target', provider: 'other', api: 'openai-completions', baseUrl: 'https://other.invalid/v1' };
     const selectedModels: string[] = [];
@@ -106,6 +113,9 @@ test('工具按选择及独立文本发送分卷与汇总提示词，并按实�
         streamSimple(model: { provider: string; id: string }, context: typeof calls[number], options?: { reasoning?: string }) {
           selectedModels.push(model.provider + '/' + model.id);
           calls.push(Object.assign(context, { options }));
+          if (failAtCall === calls.length) {
+            return { result: async () => { throw new Error('模拟中断'); } };
+          }
           const text = replies[calls.length - 1] ?? '';
           return { result: async () => ({ stopReason: 'stop', content: [{ type: 'text', text }] }) };
         }
@@ -114,7 +124,10 @@ test('工具按选择及独立文本发送分卷与汇总提示词，并按实�
     const options = { action: 'summarize', input: f.input, output: f.dir, chunkSize: 2, model: 'other/org/target', preset: presetFile, presetPrompts: ['secondary', 'primary'], prompt: '额外规则\n第二行' };
     const signal = new AbortController().signal;
     const result = await tool.execute('summary', options, signal, (update: { content: { text: string }[] }) => updates.push(update.content[0].text), ctx);
+    assert.equal(result.details.reportPath, f.report);
     assert.ok(fs.existsSync(result.details.reportPath));
+    assert.equal(fs.existsSync(f.cache), false, '总结完成后自动清理临时缓存');
+    assert.equal(fs.existsSync(path.join(f.dir, 'chat')), false, '默认不在同目录生成缓存子文件夹');
     assert.equal(calls.length, 3);
     assert.equal(result.details.model, options.model);
     assert.equal(ctx.model.id, 'test');
@@ -127,26 +140,29 @@ test('工具按选择及独立文本发送分卷与汇总提示词，并按实�
       ]);
       assert.doesNotMatch(JSON.stringify(call.messages), /\{\{char\}\}/);
     }
+    failAtCall = 5;
+    await assert.rejects(tool.execute('interrupt', options, signal, undefined, ctx), /模拟中断/);
+    failAtCall = undefined;
+    assert.ok(fs.existsSync(path.join(f.cache, 'progress.json')));
     preset.prompts[2].content = '{{changed}}';
     fs.writeFileSync(presetFile, JSON.stringify(preset));
-    await tool.execute('resume', options, signal, undefined, ctx);
-    assert.equal(calls.length, 4);
-    const progressFile = path.join(f.cache, 'progress.json');
-    const progressBefore = fs.readFileSync(progressFile, 'utf8');
-    await assert.rejects(tool.execute('changed-model', { ...options, model: undefined }, signal, undefined, ctx), /缓存不匹配/);
+    await tool.execute('resume-unselected-change', options, signal, undefined, ctx);
+    assert.equal(calls.length, 7, '仅未选中条目改动时可复用第1卷临时缓存续跑');
+    assert.equal(fs.existsSync(f.cache), false);
     await assert.rejects(tool.execute('unknown-model', { ...options, model: 'other/missing' }, signal, undefined, ctx), /未找到模型/);
-    await assert.rejects(tool.execute('changed-order', { ...options, presetPrompts: ['primary', 'secondary'] }, signal, undefined, ctx), /缓存不匹配/);
-    await assert.rejects(tool.execute('changed-inline', { ...options, prompt: '独立文本改动' }, signal, undefined, ctx), /缓存不匹配/);
+    failAtCall = 9;
+    await assert.rejects(tool.execute('interrupt-2', options, signal, undefined, ctx), /模拟中断/);
+    failAtCall = undefined;
     preset.prompts[0].content = '选中规则有改动';
     fs.writeFileSync(presetFile, JSON.stringify(preset));
-    await assert.rejects(tool.execute('changed-content', options, signal, undefined, ctx), /缓存不匹配/);
-    assert.equal(calls.length, 4);
-    assert.equal(fs.readFileSync(progressFile, 'utf8'), progressBefore);
+    await tool.execute('changed-content', options, signal, undefined, ctx);
+    assert.equal(calls.length, 12, '选中规则改动后重置缓存并完整重跑 3 次请求');
+    assert.equal(fs.existsSync(f.cache), false);
     const standalone = { action: 'summarize', input: f.input, output: path.join(f.dir, 'standalone'), chunkSize: 2, prompt: '仅使用这份独立提示词\n第二段' };
     await tool.execute('standalone', standalone, signal, undefined, ctx);
-    assert.equal(calls.length, 7);
-    assert.deepEqual(selectedModels.slice(4), ['pi-test/test', 'pi-test/test', 'pi-test/test']);
-    for (const call of calls.slice(4)) {
+    assert.equal(calls.length, 15);
+    assert.deepEqual(selectedModels.slice(12), ['pi-test/test', 'pi-test/test', 'pi-test/test']);
+    for (const call of calls.slice(12)) {
       assert.deepEqual({ role: call.messages[0].role, content: call.messages[0].content }, { role: 'system', content: standalone.prompt });
       assert.doesNotMatch(JSON.stringify(call.messages), /所选规则 A|所选规则 B|额外规则/);
     }
@@ -154,15 +170,15 @@ test('工具按选择及独立文本发送分卷与汇总提示词，并按实�
       await assert.rejects(tool.execute('invalid-inline', { ...standalone, prompt }, signal, undefined, ctx), /非空|未解析/);
     }
     await assert.rejects(tool.execute('inline-budget', { ...standalone, output: path.join(f.dir, 'budget'), prompt: 'x'.repeat(60000), dryRun: true }, signal, undefined, ctx), /字符预算不足/);
-    assert.equal(calls.length, 7);
+    assert.equal(calls.length, 15);
     ctx.thinkingLevel = 'high';
     const lowDefault = { action: 'summarize', input: f.input, output: path.join(f.dir, 'low-default'), chunkSize: 2, prompt: '默认思考强度测试' };
     await tool.execute('low-default', lowDefault, signal, undefined, ctx);
-    assert.equal(calls.length, 10);
-    for (const call of (calls.slice(7) as any[])) assert.equal(call.options?.reasoning, 'low');
+    assert.equal(calls.length, 18);
+    for (const call of (calls.slice(15) as any[])) assert.equal(call.options?.reasoning, 'low');
     const highOverride = { action: 'summarize', input: f.input, output: path.join(f.dir, 'high-override'), chunkSize: 2, prompt: '覆盖思考强度测试', thinking: 'high' };
     await tool.execute('high-override', highOverride, signal, undefined, ctx);
-    assert.equal(calls.length, 13);
-    for (const call of (calls.slice(10) as any[])) assert.equal(call.options?.reasoning, 'high');
+    assert.equal(calls.length, 21);
+    for (const call of (calls.slice(18) as any[])) assert.equal(call.options?.reasoning, 'high');
   });
 }, 15000);

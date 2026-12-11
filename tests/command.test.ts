@@ -3,8 +3,8 @@ import { test } from 'bun:test';
 import { parseCommand, tokenize } from '../src/command.ts';
 
 test('命令支持带空格的 Windows 路径及总结选项', () => {
-  assert.deepEqual(parseCommand('summarize "C:\\聊天 记录\\chat.jsonl" --output "D:\\总结" --chunk-size 50 --max-input-chars 50000 --preset "规则.md" --dry-run'), {
-    action: 'summarize', input: 'C:\\聊天 记录\\chat.jsonl', output: 'D:\\总结', chunkSize: 50, maxInputChars: 50000, preset: '规则.md', dryRun: true
+  assert.deepEqual(parseCommand('summarize "C:\\聊天 记录\\chat.jsonl" --output "D:\\总结" --chunk-size 50 --max-input-chars 50000 --preset "规则.md" --detail --dry-run'), {
+    action: 'summarize', input: 'C:\\聊天 记录\\chat.jsonl', output: 'D:\\总结', chunkSize: 50, maxInputChars: 50000, preset: '规则.md', detail: true, dryRun: true
   });
   assert.deepEqual(parseCommand('extract a.jsonl --format txt'), { action: 'extract', input: 'a.jsonl', format: 'text' });
   assert.equal(parseCommand(''), null);
@@ -13,7 +13,7 @@ test('命令支持带空格的 Windows 路径及总结选项', () => {
 });
 
 test('未知参数、跨操作选项、无效预算和未闭合引号提前报错', () => {
-  for (const cmd of ['summarize a.jsonl -u https://example.invalid', 'extract a.jsonl --preset x.md', 'chunk a.jsonl --chunk-size 0', 'chunk a.jsonl --chunk-size NaN', 'extract a.jsonl --format html', 'summarize a b', 'summarize a --preset-order 100']) assert.throws(() => parseCommand(cmd));
+  for (const cmd of ['summarize a.jsonl -u https://example.invalid', 'extract a.jsonl --preset x.md', 'extract a.jsonl --detail', 'chunk a.jsonl --detail', 'preset a.json --detail', 'chunk a.jsonl --chunk-size 0', 'chunk a.jsonl --chunk-size NaN', 'extract a.jsonl --format html', 'summarize a b', 'summarize a --preset-order 100']) assert.throws(() => parseCommand(cmd));
   assert.throws(() => tokenize('"未闭合'), /引号/);
 });
 

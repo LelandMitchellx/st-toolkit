@@ -4,7 +4,10 @@
   "private": true,
   "type": "module",
   "description": "酒馆聊天提取、切片与 Pi 当前模型总结",
-  "pi": { "extensions": ["./src/index.ts"] },
+  "pi": {
+    "extensions": ["./src/index.ts"],
+    "skills": ["./skills"]
+  },
   "scripts": {
     "test": "bun test",
     "typecheck": "tsc --noEmit"

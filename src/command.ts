@@ -1,15 +1,15 @@
 export type Action = 'extract' | 'chunk' | 'summarize' | 'preset';
 export type ChatOptions = {
   action: Action; input: string; output?: string; format?: 'markdown' | 'text'; chunkSize?: number;
-  maxChars?: number; maxInputChars?: number; model?: string; thinking?: string; preset?: string; presetOrder?: string; presetPrompts?: string[]; prompt?: string; manifest?: boolean; dryRun?: boolean;
+  maxChars?: number; maxInputChars?: number; model?: string; thinking?: string; preset?: string; presetOrder?: string; presetPrompts?: string[]; prompt?: string; manifest?: boolean; dryRun?: boolean; detail?: boolean;
 };
 export const HELP = [
-  '/st extract "聊天.jsonl" [--output "阅读稿.md"] [--format md|txt]',
+  '/st extract "聊天.jsonl" [--output "阅读稿.md 或 目录"] [--format md|txt]',
   '/st chunk "聊天.jsonl" [--chunk-size 50] [--max-chars 24000] [--output "切片目录"]',
-  '/st summarize "聊天.jsonl 或 manifest.json" [--output "总结目录"] [--chunk-size 100] [--max-input-chars 60000] [--model "provider/model-id"] [--thinking "low|medium|high|off"] [--preset "预设文件"] [--preset-order ID | --preset-prompt ID（可重复）] [--prompt "独立提示词"] [--manifest] [--dry-run]',
+  '/st summarize "聊天.jsonl 或 manifest.json" [--output "总结.md 或 目录"] [--chunk-size 100~500] [--max-input-chars 60000~300000] [--model "provider/model-id"] [--thinking "low|medium|high|off"] [--preset "预设文件"] [--preset-order ID | --preset-prompt ID（可重复）] [--prompt "独立提示词"] [--detail] [--manifest] [--dry-run]',
   '/st preset "预设.json"：本地查看提示词标识、名称、角色和内容预览',
-  '/st status：查看当前任务；/st cancel：取消任务并保留已完成总结',
-  '总结默认使用 Pi 当前模型与 low 思考强度（加快提炼并降低拦截风险），也可通过 --model 和 --thinking 自定义；聊天和预设只会发送给所选模型的提供商。'
+  '/st status：查看当前任务；/st cancel：取消任务（临时断点暂存系统临时目录，可用相同命令续跑）',
+  '清洗与总结默认在输入同级目录生成单份核心文件（<原文件名>.clean.md / <原文件名>.summary.md），完成后自动清理全部缓存；总结默认使用 Pi 当前模型与 low 思考强度。'
 ].join('\n');
 
 export function tokenize(text: string): string[] {
@@ -43,6 +43,7 @@ export function parseCommand(text: string): ChatOptions | 'help' | 'status' | 'c
     const arg = words[i];
     if (arg === '--dry-run') { options.dryRun = true; continue; }
     if (arg === '--manifest') { options.manifest = true; continue; }
+    if (arg === '--detail') { options.detail = true; continue; }
     if (!arg.startsWith('-')) {
       if (options.input) throw new Error('只能提供一个输入文件');
       options.input = arg; continue;
@@ -68,7 +69,7 @@ export function validateOptions(options: ChatOptions) {
   const allowed: Record<Action, string[]> = {
     extract: ['action', 'input', 'output', 'format'],
     chunk: ['action', 'input', 'output', 'chunkSize', 'maxChars'],
-    summarize: ['action', 'input', 'output', 'chunkSize', 'maxInputChars', 'model', 'thinking', 'preset', 'presetOrder', 'presetPrompts', 'prompt', 'manifest', 'dryRun'],
+    summarize: ['action', 'input', 'output', 'chunkSize', 'maxInputChars', 'model', 'thinking', 'preset', 'presetOrder', 'presetPrompts', 'prompt', 'manifest', 'dryRun', 'detail'],
     preset: ['action', 'input']
   };
   if (!allowed[options.action]) throw new Error('未知操作');

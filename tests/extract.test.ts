@@ -189,16 +189,18 @@ test('阅读 Markdown 可从本地 CLI 切片或用嵌入式管线预览', async
     const cli = spawnSync(process.execPath, [script('extract.ts'), input, '-c', '1', '-o', path.join(dir, 'extract')], { encoding: 'utf8', timeout: 10000 });
     assert.equal(cli.status, 0, cli.stderr);
     const preview = await runPipeline({ input, outputDir: path.join(dir, 'summary'), chunkSize: 1, dryRun: true, modelIdentity: 'dry-run', callModel: async () => { throw new Error('不应调用模型'); } });
-    for (const sessionDir of [path.join(dir, 'extract'), preview.cacheDir]) {
-      assert.deepEqual(JSON.parse(fs.readFileSync(path.join(sessionDir, '.chunk_0001.json'), 'utf8')).map((message: Message) => message.text), ['问题\n\n补充说明', '回答\n\n第二段']);
-      assert.equal(JSON.parse(fs.readFileSync(path.join(sessionDir, '.chunk_0002.json'), 'utf8'))[0].text, '下一问');
-    }
+    assert.equal(preview.totalMessages, 3);
+    assert.equal(preview.totalChunks, 2);
+    assert.equal(fs.existsSync(path.join(dir, 'summary')), false, '干跑预览不生成输出目录');
+    const extractDir = path.join(dir, 'extract');
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(extractDir, '.chunk_0001.json'), 'utf8')).map((message: Message) => message.text), ['问题\n\n补充说明', '回答\n\n第二段']);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(extractDir, '.chunk_0002.json'), 'utf8'))[0].text, '下一问');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test('本地 CLI 的 txt 别名与参数检查，以及旧总结缓存保护', async () => {
+test('本地 CLI 的 txt 别名同目录单文件产出、参数检查与目录隔离', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'st-cli-test-'));
   try {
     const input = path.join(dir, 'chat.jsonl');
@@ -206,18 +208,14 @@ test('本地 CLI 的 txt 别名与参数检查，以及旧总结缓存保护', a
     const run = (script: string, args: string[]) => spawnSync(process.execPath, [fileURLToPath(new URL('../src/' + script, import.meta.url)), input, ...args], { encoding: 'utf8', timeout: 10000 });
     const extracted = run('./extract.ts', ['-f', 'txt']);
     assert.equal(extracted.status, 0, extracted.stderr);
-    assert.ok(fs.existsSync(path.join(dir, 'chat', 'clean.txt')));
+    assert.ok(fs.existsSync(path.join(dir, 'chat.clean.txt')));
+    assert.equal(fs.existsSync(path.join(dir, 'chat')), false, '清洗默认不创建子文件夹');
     assert.equal(run('./extract.ts', ['-c', '0']).status, 1);
-    const cache = path.join(dir, 'chat');
-    fs.mkdirSync(cache, { recursive: true });
-    const progressPath = path.join(cache, 'progress.json');
-    const oldProgress = JSON.stringify({ completedChunks: { '1': true }, lastStatus: '旧状态' });
-    fs.writeFileSync(progressPath, oldProgress);
-    const options = { input, outputDir: dir, modelIdentity: 'pi-test', callModel: async () => { throw new Error('不应调用模型'); } };
-    await assert.rejects(runPipeline(options), /缓存不匹配/);
-    assert.equal(fs.readFileSync(progressPath, 'utf8'), oldProgress);
-    const fresh = await runPipeline({ ...options, dryRun: true, outputDir: path.join(dir, 'fresh') });
-    assert.ok(fs.existsSync(path.join(fresh.cacheDir, '.chunk_0001.json')));
+    const preview = await runPipeline({ input, outputDir: dir, dryRun: true, modelIdentity: 'pi-test', callModel: async () => { throw new Error('不应调用模型'); } });
+    assert.equal(preview.totalMessages, 1);
+    assert.equal(preview.reportPath, path.join(dir, 'chat.summary.md'));
+    assert.equal(fs.existsSync(preview.reportPath), false);
+    assert.deepEqual(fs.readdirSync(dir).sort(), ['chat.clean.txt', 'chat.jsonl']);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
