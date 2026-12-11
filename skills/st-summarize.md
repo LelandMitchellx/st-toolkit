@@ -1,11 +1,11 @@
 ---
-name: st
-description: 使用 st_chat 对 SillyTavern 聊天文件执行一键快捷总结。收到 /skill:st <会话路径> 或要求用 st 总结时，先输出本次明确的默认参数值，然后直接调用 st_chat 完成总结并同目录仅保留核心 md（零缓存残留）。
+name: st-summarize
+description: 使用 st_chat 对 SillyTavern 聊天文件执行一键快捷总结。收到 /skill:st-summarize <会话路径> 或要求用 st 总结时，先输出本次明确的默认参数值，然后直接调用 st_chat 完成总结并同目录仅保留核心 md（零缓存残留）。
 ---
 
-# 酒馆聊天快捷总结（st）
+# 酒馆聊天快捷总结（st-summarize）
 
-收到 `/skill:st <会话路径>`（或自然语言点名使用 `st` 总结某会话文件）时，按以下步骤立即执行，**不要额外弹出确认弹窗打断用户**。
+收到 `/skill:st-summarize <会话路径>`（或自然语言点名使用 `st-summarize` / `st` 总结某会话文件）时，按以下步骤立即执行，**不要额外弹出确认弹窗打断用户**。
 
 ## 1. 解析输入与可选覆盖参数
 
